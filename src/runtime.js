@@ -2,10 +2,15 @@
 (() => {
   const DB = 'xmas-tree';
   const PHOTOS = 'photos';
+  const OWNED = 'photos-owned';
   const MUSIC = 'music';
   const TRACK = 'track';
   const GIFT = 'xmas-gift';
   const SETTINGS = 'xmas-gift-settings';
+  // 正在浏览哪一份礼物。有值时说明树上的照片是别人的，自己的作品存在 OWNED 里
+  const VIEWING = 'xmas-viewing';
+  // 已经生成的链接编号，最近 20 个，用来找回上一份
+  const SENT = 'xmas-sent';
   const GREETING = 'xmas-greeting';
   const GREETING_LIMIT = 30;
   const THEME = 'xmas-theme';
@@ -25,14 +30,16 @@
 
   const open = () =>
     new Promise((ok, fail) => {
-      const request = indexedDB.open(DB, 2);
+      const request = indexedDB.open(DB, 3);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains(PHOTOS)) db.createObjectStore(PHOTOS, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains(OWNED)) db.createObjectStore(OWNED, { keyPath: 'id' });
         if (!db.objectStoreNames.contains(MUSIC)) db.createObjectStore(MUSIC);
       };
       request.onsuccess = () => ok(request.result);
       request.onerror = () => fail(request.error);
+      request.onblocked = () => fail(new Error('另一个页面还开着这棵树，关掉它再试'));
     });
   const read = (db, store, pick) =>
     new Promise((ok, fail) => {
@@ -50,6 +57,69 @@
   const decode = async ({ type, data }) => {
     const bytes = await (await fetch('data:application/octet-stream;base64,' + data)).arrayBuffer();
     return new Blob([bytes], { type });
+  };
+
+  const settle = (tx) =>
+    new Promise((ok, fail) => {
+      tx.oncomplete = ok;
+      tx.onerror = tx.onabort = () => fail(tx.error);
+    });
+
+  /** 自己的作品先收进 OWNED，浏览别人的链接时不动它 */
+  const stash = async (db) => {
+    const photos = await read(db, PHOTOS, (s) => s.getAll());
+    const tx = db.transaction(OWNED, 'readwrite');
+    const shelf = tx.objectStore(OWNED);
+    shelf.clear();
+    for (const photo of photos) shelf.put(photo);
+    await settle(tx);
+    return photos.length;
+  };
+
+  /** 回到自己的页面时把作品放回树读的那个仓库，别人的礼物一概丢掉 */
+  const unstash = async (db) => {
+    const owned = await read(db, OWNED, (s) => s.getAll());
+    const tx = db.transaction([PHOTOS, OWNED], 'readwrite');
+    const shelf = tx.objectStore(PHOTOS);
+    shelf.clear();
+    for (const photo of owned) shelf.put(photo);
+    tx.objectStore(OWNED).clear();
+    await settle(tx);
+    return owned.length;
+  };
+
+  /** 清掉本地这一批照片，下一棵树从空白开始 */
+  const clearOwn = async () => {
+    const db = await open();
+    try {
+      const tx = db.transaction([PHOTOS, OWNED], 'readwrite');
+      tx.objectStore(PHOTOS).clear();
+      tx.objectStore(OWNED).clear();
+      await settle(tx);
+    } finally {
+      db.close();
+    }
+    remember(VIEWING, '');
+    remember(GIFT, '');
+  };
+
+  const sent = () => {
+    try {
+      const list = JSON.parse(recall(SENT) ?? '[]');
+      return Array.isArray(list) ? list.filter((row) => row && typeof row.id === 'string') : [];
+    } catch {
+      return [];
+    }
+  };
+  const markSent = (id) => remember(SENT, JSON.stringify([...sent(), { id, at: Date.now() }].slice(-20)));
+
+  const counts = async (store) => {
+    const db = await open();
+    try {
+      return await read(db, store, (s) => s.count());
+    } finally {
+      db.close();
+    }
   };
 
   const recall = (key) => {
@@ -102,28 +172,41 @@
     return settings;
   };
   const ready = (async () => {
-    const id = document.getElementById(GIFT) ? null : online && new URLSearchParams(location.search).get('g');
-    if (id && recall(GIFT) === id) return JSON.parse(recall(SETTINGS) ?? 'null');
+    const viewing = document.getElementById(GIFT) ? null : online && new URLSearchParams(location.search).get('g');
+    if (viewing && recall(GIFT) === viewing && recall(VIEWING) === viewing && (await counts(PHOTOS)) > 0)
+      return JSON.parse(recall(SETTINGS) ?? 'null');
     const gift = await incoming();
-    if (!gift) return null;
-    if (recall(GIFT) === gift.id) return settled(gift);
+    if (!gift) {
+      // 自己的页面：上一次停在一份礼物上，就先把收起来的作品换回来
+      if (!viewing && recall(VIEWING)) {
+        const db = await open();
+        try {
+          await unstash(db);
+        } finally {
+          db.close();
+        }
+        remember(VIEWING, '');
+      }
+      return null;
+    }
+    if (recall(GIFT) === gift.id && recall(VIEWING) === gift.id) return settled(gift);
     const photos = await Promise.all(gift.items.map(async (item) => ({ ...item, blob: await decode(item.blob) })));
     const music = gift.track && (await decode(gift.track));
     const db = await open();
     try {
+      // 第一次打开一份礼物时先把自己的作品收好，之后再打开多少份礼物都碰不到它
+      if (!recall(VIEWING)) await stash(db);
       const tx = db.transaction([PHOTOS, MUSIC], 'readwrite');
       const shelf = tx.objectStore(PHOTOS);
       shelf.clear();
       for (const photo of photos) shelf.put(photo);
       if (music) tx.objectStore(MUSIC).put(music, TRACK);
       else tx.objectStore(MUSIC).delete(TRACK);
-      await new Promise((ok, fail) => {
-        tx.oncomplete = ok;
-        tx.onerror = tx.onabort = () => fail(tx.error);
-      });
+      await settle(tx);
     } finally {
       db.close();
     }
+    remember(VIEWING, gift.id);
     remember(GREETING, tidy(gift.greeting));
     remember(THEME, gift.theme ?? '');
     remember(PALETTE, gift.palette ?? '');
@@ -348,14 +431,45 @@
     if (!response.ok) throw new Error('上传失败 ' + response.status);
     const { id } = await response.json();
     const url = location.origin + '/?g=' + id;
+    markSent(id);
+    const total = sent().length;
+    // 这一份已经存在服务器上了，把本地这批清掉，下一批从头开始，十份二十份都互不相干
+    await clearOwn();
+    const copied = await copy(url);
+    note(copied ? `第 ${total} 份链接已复制，照片已清空，可以接着传下一批` : `第 ${total} 份链接已生成，照片已清空`, true);
+    if (!copied) prompt('复制这个链接发给对方', url);
+    // 复制完再等一下，让画面回到干净的树上，方便直接上传下一批
+    setTimeout(() => location.replace(location.origin + location.pathname), 2600);
+  }
+
+  /** 写剪贴板。有的浏览器会一直不给结果，等 4 秒就交给对方手动复制 */
+  const copy = async (url) => {
     try {
-      await navigator.clipboard.writeText(url);
-      note('链接已复制，30 天内有效，发给对方就能看到');
+      await Promise.race([
+        navigator.clipboard.writeText(url),
+        new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 4000)),
+      ]);
+      return true;
     } catch {
-      // 上传太久，浏览器不再允许静默写剪贴板；微信里也常常没有剪贴板权限，交给对方手动复制
-      note('链接 30 天内有效', false);
-      prompt('复制这个链接发给对方', url);
+      return false;
     }
+  };
+
+  /** 重置照片：清掉本地这一批，换一批重做一棵。每份链接都有自己的编号，旧的不会被覆盖 */
+  async function resetPhotos() {
+    await clearOwn();
+    note('照片已清空，重新上传一批就好', true);
+    setTimeout(() => location.replace(location.origin + location.pathname), 800);
+  }
+
+  /** 找回上一份的链接，照片清掉之后也能再复制一次 */
+  async function copyLast() {
+    const list = sent();
+    const last = list[list.length - 1];
+    if (!last) return note('还没有分享过');
+    const url = location.origin + '/?g=' + last.id;
+    if (await copy(url)) note('上一个链接已复制，30 天内有效');
+    else prompt('复制这个链接发给对方', url);
   }
 
   let busy = false;
@@ -371,13 +485,42 @@
       busy = false;
     }
   };
-  const actions = { export: run(exportFile), share: run(shareLink), greeting: () => writing(true), 'greeting-done': () => writing(false) };
+  const actions = {
+    export: run(exportFile),
+    share: run(shareLink),
+    reset: run(resetPhotos),
+    last: run(copyLast),
+    greeting: () => writing(true),
+    'greeting-done': () => writing(false),
+  };
+
+  // 重置照片和上一个链接只放在自己的页面上；打开别人的链接时不给入口，免得误清自己的作品
+  const settings = tree?.querySelector('#xmas-settings');
+  const sample = settings?.querySelector('[data-action="export"]');
+  if (settings && sample && !(online && new URLSearchParams(location.search).get('g'))) {
+    const reset = sample.cloneNode(false);
+    reset.dataset.action = 'reset';
+    reset.textContent = '重置照片';
+    settings.append(reset);
+    if (sent().length) {
+      const last = sample.cloneNode(false);
+      last.dataset.action = 'last';
+      last.textContent = '上一个链接';
+      settings.append(last);
+    }
+  }
+
+  // 打开别人的礼物时只当观众：藏掉上传、分享链接、分享文件，别把别人的树改成自己的再转出去
+  if (online && new URLSearchParams(location.search).get('g'))
+    for (const action of ['upload', 'share', 'export']) tree?.querySelector('[data-action="' + action + '"]')?.remove();
 
   // 本地双击打开时没有服务器，收起分享链接
   if (!online) document.querySelector('[data-action="share"]')?.remove();
 
   document.addEventListener('click', (event) => {
-    const button = event.target instanceof Element && event.target.closest('[data-action="export"], [data-action="share"], [data-action="greeting"], [data-action="greeting-done"]');
+    const button =
+      event.target instanceof Element &&
+      event.target.closest('[data-action="export"], [data-action="share"], [data-action="reset"], [data-action="last"], [data-action="greeting"], [data-action="greeting-done"]');
     if (button) actions[button.dataset.action]();
   });
 })();
