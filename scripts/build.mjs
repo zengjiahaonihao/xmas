@@ -81,14 +81,15 @@ function split(html) {
       const map = JSON.parse(json);
       for (const [name, url] of Object.entries(map.imports)) {
         const code = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
-        map.imports[name] = emit(name.replace('@xmas/', '').split('.')[0], '.js', code);
+        // 树的启动离不开这一小块，别让它多跑一次网络：小分块直接留在 import map 里
+        map.imports[name] = code.length <= 8 * 1024 ? `data:text/javascript;base64,${code.toString('base64')}` : emit(name.replace('@xmas/', '').split('.')[0], '.js', code);
       }
       return `<script type="importmap">${JSON.stringify(map)}</script>`;
     },
     'import map',
   );
 
-  if (/data:font\/|id="xmas-asset-|data:text\/javascript/.test(html)) throw new Error('网页版里还有没拆出去的大件');
+  if (/data:font\/|id="xmas-asset-/.test(html)) throw new Error('网页版里还有没拆出去的大件');
   return html;
 }
 
