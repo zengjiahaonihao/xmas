@@ -445,7 +445,30 @@
       }
     }
     base = base.replace(/<script type="application\/json" id="xmas-gift">[\s\S]*?<\/script>/, '');
-    if (abs) base = base.split('./assets/').join(abs + 'assets/');
+    if (abs) {
+      base = base.split('./assets/').join(abs + 'assets/');
+      // 字体已经在本机缓存里（页面就是用它排的字），顺手内嵌进文件，收礼人双击打开不用再等 2MB 字体
+      const used = performance
+        .getEntriesByType('resource')
+        .map((entry) => entry.name)
+        .filter((name) => /\/assets\/font\.[0-9a-z]+\.woff2$/.test(name));
+      if (used.length) {
+        const data = {};
+        await Promise.all(
+          used.map(async (url) => {
+            try {
+              const blob = await (await fetch(url, { cache: 'force-cache' })).blob();
+              data[url] = await new Promise((ok) => {
+                const reader = new FileReader();
+                reader.onload = () => ok(reader.result);
+                reader.readAsDataURL(blob);
+              });
+            } catch {}
+          }),
+        );
+        for (const [url, uri] of Object.entries(data)) if (uri) base = base.split(url).join(uri);
+      }
+    }
     const inject = '<script type="application/json" id="' + GIFT + '">' + json + '<\/script>';
     const at = base.indexOf(RUNTIME);
     const html = at < 0 ? base.replace('</body>', inject + '</body>') : base.slice(0, at) + inject + base.slice(at);
