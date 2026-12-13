@@ -47,7 +47,8 @@ function emit(name, extension, bytes) {
   const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 10);
   const file = `${name}.${hash}${extension}`;
   writeFileSync(join(ASSETS, file), bytes);
-  return `/assets/${file}`;
+  // 相对路径：既能挂在站点根，也能挂在 /xmas/ 这类子路径下（GitHub Pages）
+  return `./assets/${file}`;
 }
 
 /** 单文件拆成网页版：页面只留结构、样式与入口脚本，大件按需从 assets/ 取 */
