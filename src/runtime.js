@@ -429,9 +429,9 @@
     gift.id = Date.now().toString(36) + Math.random().toString(36).slice(2);
     const json = JSON.stringify(gift).replace(/</g, '\\u003c');
     // 线上那份页面本身就带了脚本和资源引用，拿它当底只要几十 KB，比拉 13 MB 的单文件模板快太多；
-    // 补一个 <base>，让页面里的 ./assets/... 指回站点，文件里只多出照片本身
+    // 资源地址改写成站点的绝对地址（别用 <base>，双击打开时会把模块脚本顶掉，树反而不出来）
     let base;
-    let tag = '';
+    let abs = '';
     if (source) {
       base = source;
     } else {
@@ -439,14 +439,13 @@
         const response = await fetch(location.pathname, { cache: 'force-cache' });
         if (!response.ok) throw new Error(String(response.status));
         base = await response.text();
-        tag = '<base href="' + location.origin + location.pathname + '">';
+        abs = location.origin + location.pathname;
       } catch {
         return note('页面取不到，网络不太行，过一会儿再试');
       }
     }
     base = base.replace(/<script type="application\/json" id="xmas-gift">[\s\S]*?<\/script>/, '');
-    // <base> 必须落在 head 里才会对后面的相对资源生效
-    if (tag) base = base.replace(/<head([^>]*)>/i, '<head$1>' + tag);
+    if (abs) base = base.split('./assets/').join(abs + 'assets/');
     const inject = '<script type="application/json" id="' + GIFT + '">' + json + '<\/script>';
     const at = base.indexOf(RUNTIME);
     const html = at < 0 ? base.replace('</body>', inject + '</body>') : base.slice(0, at) + inject + base.slice(at);
