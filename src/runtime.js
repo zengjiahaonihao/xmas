@@ -432,8 +432,9 @@
     if (response.status === 413) return note('照片和视频太大了，去掉几个再分享');
     // 纯静态托管（GitHub Pages 之类）没有上传接口，直接改成导出文件，让对方打开就能看
     if (response.status === 404 || response.status === 405 || response.status === 501) {
-      note('这里不支持在线链接，已改为导出文件', true);
-      return exportFile();
+      note('这里不支持在线链接，正在导出文件', true);
+      await exportFile();
+      return note('文件已生成，发给对方打开就能看；下一批之前点「重置照片」', true);
     }
     if (!response.ok) throw new Error('上传失败 ' + response.status);
     const { id } = await response.json();
