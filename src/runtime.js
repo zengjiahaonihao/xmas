@@ -524,6 +524,15 @@
   // 本地双击打开时没有服务器，收起分享链接
   if (!online) document.querySelector('[data-action="share"]')?.remove();
 
+  // 网速慢时树的主脚本可能要二十几秒才到，页面会在 8 秒时先挂上「画不出这棵树」；等画布真的被撑开就收掉
+  const late = setInterval(() => {
+    const stage = document.querySelector('.stage');
+    const canvas = document.querySelector('[data-tree-canvas]');
+    if (!(window.customElements && window.customElements.get('xmas-tree'))) return;
+    if (stage && canvas && canvas.width > 320 && 'fallback' in stage.dataset) delete stage.dataset.fallback;
+  }, 800);
+  setTimeout(() => clearInterval(late), 180000);
+
   document.addEventListener('click', (event) => {
     const button =
       event.target instanceof Element &&

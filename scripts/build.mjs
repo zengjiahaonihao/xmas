@@ -39,6 +39,8 @@ function withRuntime(html) {
   if (!exportButton) throw new Error('page.html 里没找到分享文件按钮');
   const buttons = (html.includes(SHARE) ? '' : SHARE) + exportButton[0].replace(/>[^<]+</, '>分享文件<');
   html = html.replace(EXPORT, () => buttons);
+  // 网速慢时主脚本二十几秒才到，8 秒就报「画不出这棵树」太急，放宽到 30 秒（可重复执行）
+  html = html.replace(/t\.setAttribute\("data-fallback",""\)\},8000\)/, 't.setAttribute("data-fallback","")},30000)');
   return html.replace(/<!-- 不常用的操作：[^>]*-->/, '<!-- 不常用的操作：分享链接、分享文件、主题、祝福语、全屏、隐藏界面 -->');
 }
 
