@@ -428,9 +428,28 @@
     if (!gift) return note('先挂上照片或写一句祝福再分享');
     gift.id = Date.now().toString(36) + Math.random().toString(36).slice(2);
     const json = JSON.stringify(gift).replace(/</g, '\\u003c');
-    const base = (source ?? (await offline())).replace(/<script type="application\/json" id="xmas-gift">[^<]*<\/script>/, '');
+    // 线上那份页面本身就带了脚本和资源引用，拿它当底只要几十 KB，比拉 13 MB 的单文件模板快太多；
+    // 补一个 <base>，让页面里的 ./assets/... 指回站点，文件里只多出照片本身
+    let base;
+    let tag = '';
+    if (source) {
+      base = source;
+    } else {
+      try {
+        const response = await fetch(location.pathname, { cache: 'force-cache' });
+        if (!response.ok) throw new Error(String(response.status));
+        base = await response.text();
+        tag = '<base href="' + location.origin + location.pathname + '">';
+      } catch {
+        return note('页面取不到，网络不太行，过一会儿再试');
+      }
+    }
+    base = base.replace(/<script type="application\/json" id="xmas-gift">[\s\S]*?<\/script>/, '');
+    // <base> 必须落在 head 里才会对后面的相对资源生效
+    if (tag) base = base.replace(/<head([^>]*)>/i, '<head$1>' + tag);
+    const inject = '<script type="application/json" id="' + GIFT + '">' + json + '<\/script>';
     const at = base.indexOf(RUNTIME);
-    const html = base.slice(0, at) + '<script type="application/json" id="' + GIFT + '">' + json + '<\/script>' + base.slice(at);
+    const html = at < 0 ? base.replace('</body>', inject + '</body>') : base.slice(0, at) + inject + base.slice(at);
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
     const link = document.createElement('a');
     link.href = url;
@@ -553,9 +572,12 @@
   setTimeout(() => clearInterval(late), 180000);
 
   // 手势要用 8MB 的 wasm 和模型，等页面空下来先悄悄拉进缓存，点「手势」时不用再等下载
+  // 窄带（省流量模式 / 2G3G）下别预取，8MB 会把本来就慢的链路占满，拖累字体和照片
   const warmGesture = () => {
     const lazy = globalThis.__xmasLazy;
     if (!lazy) return;
+    const net = navigator.connection;
+    if (net && (net.saveData || /2g|3g/.test(net.effectiveType || ''))) return;
     for (const url of Object.values(lazy)) fetch(url, { cache: 'force-cache' }).catch(() => {});
   };
   if ('requestIdleCallback' in window) requestIdleCallback(warmGesture, { timeout: 8000 });
