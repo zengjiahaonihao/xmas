@@ -23,10 +23,12 @@
   // 网页版拆开加载，分享文件时改取完整的单文件 /offline.html
   const source = online ? null : '<!DOCTYPE html>' + document.documentElement.outerHTML;
   const offline = async () => {
-    const response = await fetch('/offline.html');
+    const response = await fetch('./offline.html');
     if (!response.ok) throw new Error('单文件取不到 ' + response.status);
     return response.text();
   };
+  // 相对地址：既能挂在站点根，也能挂在 /xmas/ 这类子路径下
+  const API = './api/share';
 
   const open = () =>
     new Promise((ok, fail) => {
@@ -154,7 +156,7 @@
     if (embedded) return JSON.parse(embedded.textContent);
     const id = online && new URLSearchParams(location.search).get('g');
     if (!id) return null;
-    const response = await fetch('/api/share/' + encodeURIComponent(id));
+    const response = await fetch(API + '/' + encodeURIComponent(id));
     if (response.status === 404) {
       note('这份礼物已经过期了');
       return null;
@@ -426,11 +428,16 @@
     if (!gift) return note('先挂上照片或写一句祝福再分享');
     const body = JSON.stringify(gift);
     if (body.length > SHARE_LIMIT) return note('照片和视频太大了，去掉几个再分享');
-    const response = await fetch('/api/share', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    const response = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
     if (response.status === 413) return note('照片和视频太大了，去掉几个再分享');
+    // 纯静态托管（GitHub Pages 之类）没有上传接口，直接改成导出文件，让对方打开就能看
+    if (response.status === 404 || response.status === 405 || response.status === 501) {
+      note('这里不支持在线链接，已改为导出文件', true);
+      return exportFile();
+    }
     if (!response.ok) throw new Error('上传失败 ' + response.status);
     const { id } = await response.json();
-    const url = location.origin + '/?g=' + id;
+    const url = new URL('?g=' + encodeURIComponent(id), location.href).href;
     markSent(id);
     const total = sent().length;
     // 这一份已经存在服务器上了，把本地这批清掉，下一批从头开始，十份二十份都互不相干
@@ -439,7 +446,7 @@
     note(copied ? `第 ${total} 份链接已复制，照片已清空，可以接着传下一批` : `第 ${total} 份链接已生成，照片已清空`, true);
     if (!copied) prompt('复制这个链接发给对方', url);
     // 复制完再等一下，让画面回到干净的树上，方便直接上传下一批
-    setTimeout(() => location.replace(location.origin + location.pathname), 2600);
+    setTimeout(() => location.replace(location.pathname), 2600);
   }
 
   /** 写剪贴板。有的浏览器会一直不给结果，等 4 秒就交给对方手动复制 */
@@ -459,7 +466,7 @@
   async function resetPhotos() {
     await clearOwn();
     note('照片已清空，重新上传一批就好', true);
-    setTimeout(() => location.replace(location.origin + location.pathname), 800);
+    setTimeout(() => location.replace(location.pathname), 800);
   }
 
   /** 找回上一份的链接，照片清掉之后也能再复制一次 */
@@ -467,7 +474,7 @@
     const list = sent();
     const last = list[list.length - 1];
     if (!last) return note('还没有分享过');
-    const url = location.origin + '/?g=' + last.id;
+    const url = new URL('?g=' + encodeURIComponent(last.id), location.href).href;
     if (await copy(url)) note('上一个链接已复制，30 天内有效');
     else prompt('复制这个链接发给对方', url);
   }
