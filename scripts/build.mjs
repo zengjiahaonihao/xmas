@@ -41,6 +41,8 @@ function withRuntime(html) {
   html = html.replace(EXPORT, () => buttons);
   // 网速慢时主脚本二十几秒才到，8 秒就报「画不出这棵树」太急，放宽到 30 秒（可重复执行）
   html = html.replace(/t\.setAttribute\("data-fallback",""\)\},8000\)/, 't.setAttribute("data-fallback","")},30000)');
+  // 开场别等标题字体的逐字动画：慢网下那几个字体文件要十几秒，树会一直卡在星星上
+  html = html.replace(/,\s*\.\.\.writes\(\)\.map\(\(animation\) => animation\.finished\)/, '');
   return html.replace(/<!-- 不常用的操作：[^>]*-->/, '<!-- 不常用的操作：分享链接、分享文件、主题、祝福语、全屏、隐藏界面 -->');
 }
 
