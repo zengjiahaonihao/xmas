@@ -188,7 +188,7 @@
     const embedded = document.getElementById(GIFT);
     if (embedded) return JSON.parse(embedded.textContent);
     const hash = new URLSearchParams(location.hash.slice(1)).get('g');
-    if (hash) return uncompressGift(hash);
+    if (hash) { const gift = await uncompressGift(hash); gift.id = hash; return gift; }
     const id = online && new URLSearchParams(location.search).get('g');
     if (!id) return null;
     const response = await fetch(API + '/' + encodeURIComponent(id));
