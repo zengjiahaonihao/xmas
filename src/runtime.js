@@ -61,6 +61,31 @@
     return new Blob([bytes], { type });
   };
 
+  // 纯静态托管没有后端：把礼物压成一段 base64url，直接塞进链接里，每份链接自带内容、互不覆盖
+  const b64url = (u8) => {
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < u8.length; i += chunk) bin += String.fromCharCode(...u8.subarray(i, i + chunk));
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+  const compressGift = async (gift) => {
+    const bytes = new TextEncoder().encode(JSON.stringify(gift));
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    return b64url(new Uint8Array(await new Response(stream).arrayBuffer()));
+  };
+  const uncompressGift = async (text) => {
+    const bin = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const stream = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return JSON.parse(await new Response(stream).text());
+  };
+  // 打开别人的礼物时，引用编号可能在 ?g= 查询串或 #g= 片段里
+  const viewerRef = () =>
+    document.getElementById(GIFT)
+      ? null
+      : new URLSearchParams(location.search).get('g') || new URLSearchParams(location.hash.slice(1)).get('g');
+
   const settle = (tx) =>
     new Promise((ok, fail) => {
       tx.oncomplete = ok;
@@ -154,6 +179,8 @@
   async function incoming() {
     const embedded = document.getElementById(GIFT);
     if (embedded) return JSON.parse(embedded.textContent);
+    const hash = new URLSearchParams(location.hash.slice(1)).get('g');
+    if (hash) return uncompressGift(hash);
     const id = online && new URLSearchParams(location.search).get('g');
     if (!id) return null;
     const response = await fetch(API + '/' + encodeURIComponent(id));
@@ -174,7 +201,7 @@
     return settings;
   };
   const ready = (async () => {
-    const viewing = document.getElementById(GIFT) ? null : online && new URLSearchParams(location.search).get('g');
+    const viewing = viewerRef();
     if (viewing && recall(GIFT) === viewing && recall(VIEWING) === viewing && (await counts(PHOTOS)) > 0)
       return JSON.parse(recall(SETTINGS) ?? 'null');
     const gift = await incoming();
@@ -482,25 +509,27 @@
   }
 
   async function shareLink() {
-    note('正在上传这棵树', true);
+    note('正在打包这棵树', true);
     const gift = await pack();
     if (!gift) return note('先挂上照片或写一句祝福再分享');
     const body = JSON.stringify(gift);
     if (body.length > SHARE_LIMIT) return note('照片和视频太大了，去掉几个再分享');
+    let id, url;
     const response = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
     if (response.status === 413) return note('照片和视频太大了，去掉几个再分享');
-    // 纯静态托管（GitHub Pages 之类）没有上传接口，直接改成导出文件，让对方打开就能看
     if (response.status === 404 || response.status === 405 || response.status === 501) {
-      note('这里不支持在线链接，正在导出文件', true);
-      await exportFile();
-      return note('文件已生成，发给对方打开就能看；下一批之前点「重置照片」', true);
+      // 纯静态托管没有接口：把礼物压进链接本身，每份链接独立，谁也顶不掉谁
+      id = await compressGift(gift);
+      url = new URL('#g=' + encodeURIComponent(id), location.href).href;
+    } else {
+      if (!response.ok) throw new Error('上传失败 ' + response.status);
+      const data = await response.json();
+      id = data.id;
+      url = new URL('?g=' + encodeURIComponent(id), location.href).href;
     }
-    if (!response.ok) throw new Error('上传失败 ' + response.status);
-    const { id } = await response.json();
-    const url = new URL('?g=' + encodeURIComponent(id), location.href).href;
     markSent(id);
     const total = sent().length;
-    // 这一份已经存在服务器上了，把本地这批清掉，下一批从头开始，十份二十份都互不相干
+    // 这一份已经存好了，把本地这批清掉，下一批从头开始，十份二十份都互不相干
     await clearOwn();
     const copied = await copy(url);
     note(copied ? `第 ${total} 份链接已复制，照片已清空，可以接着传下一批` : `第 ${total} 份链接已生成，照片已清空`, true);
@@ -534,7 +563,8 @@
     const list = sent();
     const last = list[list.length - 1];
     if (!last) return note('还没有分享过');
-    const url = new URL('?g=' + encodeURIComponent(last.id), location.href).href;
+    const fragment = last.id.length > 60;
+    const url = new URL((fragment ? '#g=' : '?g=') + encodeURIComponent(last.id), location.href).href;
     if (await copy(url)) note('上一个链接已复制，30 天内有效');
     else prompt('复制这个链接发给对方', url);
   }
@@ -564,7 +594,7 @@
   // 重置照片和上一个链接只放在自己的页面上；打开别人的链接时不给入口，免得误清自己的作品
   const settings = tree?.querySelector('#xmas-settings');
   const sample = settings?.querySelector('[data-action="export"]');
-  if (settings && sample && !(online && new URLSearchParams(location.search).get('g'))) {
+  if (settings && sample && !viewerRef()) {
     const reset = sample.cloneNode(false);
     reset.dataset.action = 'reset';
     reset.textContent = '重置照片';
@@ -577,9 +607,14 @@
     }
   }
 
-  // 打开别人的礼物时只当观众：藏掉上传、分享链接、分享文件，别把别人的树改成自己的再转出去
-  if (online && new URLSearchParams(location.search).get('g'))
-    for (const action of ['upload', 'share', 'export']) tree?.querySelector('[data-action="' + action + '"]')?.remove();
+  // 打开别人的礼物时只当观众：藏掉上传、分享链接、分享文件、重置照片，别把别人的树改成自己的再转出去
+  // 组件可能还没升级，等它把按钮建好再收；之后被重建也自动补上
+  const applyViewerGating = () => {
+    if (!viewerRef()) return;
+    for (const action of ['upload', 'share', 'export', 'reset']) tree?.querySelector('[data-action="' + action + '"]')?.remove();
+  };
+  ready.then(applyViewerGating);
+  if (tree) new MutationObserver(applyViewerGating).observe(tree, { childList: true, subtree: true });
 
   // 本地双击打开时没有服务器，收起分享链接
   if (!online) document.querySelector('[data-action="share"]')?.remove();
