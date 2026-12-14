@@ -414,18 +414,18 @@
   }
 
   /** 把树上的照片、视频、字、音乐、祝福语、主题和音乐开关打包成礼物；什么都没有返回 null */
-  // 手机原图动辄三四 MB，挂到树上只占巴掌大一块，分享前先按长边 1400 压一遍，快很多也不影响观感
+  // 手机原图动辄三四 MB，挂到树上只占巴掌大一块，分享前先按长边 900、质量 0.72 压一遍，链接短很多也不影响观感
   const shrink = async (blob) => {
-    if (!/^image\//.test(blob.type) || blob.size < 300 * 1024) return blob;
+    if (!/^image\//.test(blob.type)) return blob;
     try {
       const bitmap = await createImageBitmap(blob);
-      const scale = Math.min(1, 1400 / Math.max(bitmap.width, bitmap.height));
+      const scale = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(bitmap.width * scale);
       canvas.height = Math.round(bitmap.height * scale);
       canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       bitmap.close?.();
-      const out = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.85));
+      const out = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.72));
       return out && out.size < blob.size ? out : blob;
     } catch {
       return blob;
