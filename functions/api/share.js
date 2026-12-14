@@ -17,8 +17,6 @@ export async function onRequestPost({ request, env }) {
   const gift = clean(input, id);
   if (!gift) return json({ error: 'bad-request' }, 400);
 
-  await env.GIFTS.put(key(id), JSON.stringify(gift), {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-  });
+  await env.GIFTS.put(key(id), JSON.stringify(gift));
   return json({ id }, 201);
 }

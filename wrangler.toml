@@ -2,7 +2,12 @@ name = "xmas"
 pages_build_output_dir = "public"
 compatibility_date = "2026-12-01"
 
-# 分享出去的礼物，30 天过期由桶的生命周期规则删除（见 README）
-[[r2_buckets]]
+# 分享出去的礼物，存放在 KV；链接只保留一个短编号
+# R2 桶还没在账号里开通，先不绑定
+# [[r2_buckets]]
+# binding = "GIFTS"
+# bucket_name = "xmas-gifts"
+
+[[kv_namespaces]]
 binding = "GIFTS"
-bucket_name = "xmas-gifts"
+id = "4b55b712599f4de68a58580e21d70949"
