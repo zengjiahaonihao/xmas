@@ -515,17 +515,24 @@
     const body = JSON.stringify(gift);
     if (body.length > SHARE_LIMIT) return note('照片和视频太大了，去掉几个再分享');
     let id, url;
-    const response = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
-    if (response.status === 413) return note('照片和视频太大了，去掉几个再分享');
-    if (response.status === 404 || response.status === 405 || response.status === 501) {
-      // 纯静态托管没有接口：把礼物压进链接本身，每份链接独立，谁也顶不掉谁
+    let status;
+    try {
+      const response = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+      status = response.status;
+      if (status === 413) return note('照片和视频太大了，去掉几个再分享');
+      if (!(status === 404 || status === 405 || status === 501)) {
+        if (!response.ok) throw new Error('上传失败 ' + status);
+        const data = await response.json();
+        id = data.id;
+        url = new URL('?g=' + encodeURIComponent(id), location.href).href;
+      }
+    } catch (error) {
+      // 纯静态托管（GitHub Pages 之类）没有接口，或链路直接断了：把礼物压进链接本身，每份独立，互不覆盖
+      status = 404;
+    }
+    if (status === 404 || status === 405 || status === 501) {
       id = await compressGift(gift);
       url = new URL('#g=' + encodeURIComponent(id), location.href).href;
-    } else {
-      if (!response.ok) throw new Error('上传失败 ' + response.status);
-      const data = await response.json();
-      id = data.id;
-      url = new URL('?g=' + encodeURIComponent(id), location.href).href;
     }
     markSent(id);
     const total = sent().length;
