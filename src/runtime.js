@@ -57,7 +57,9 @@
       reader.readAsDataURL(blob);
     });
   const decode = async ({ type, data }) => {
-    const bin = atob(data);
+    let b64 = data.replace(/-/g, '+').replace(/_/g, '/');
+    b64 += '='.repeat((4 - b64.length % 4) % 4);
+    const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return new Blob([bytes], { type });
@@ -78,7 +80,9 @@
   const uncompressGift = async (text) => {
     if (typeof DecompressionStream === 'undefined')
       throw new Error('当前浏览器版本太旧，不支持解压礼物，请换最新版 Chrome 或 Safari 打开');
-    const bin = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+    let b64 = text.replace(/-/g, '+').replace(/_/g, '/');
+    b64 += '='.repeat((4 - b64.length % 4) % 4);
+    const bin = atob(b64);
     const u8 = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     const stream = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
